@@ -20,12 +20,23 @@ CPPFLAGS 	= -Iinclude
 
 HDR 		= include/IRC.hpp \
 				include/Parsing.hpp \
-				include/Server.hpp
+				include/Server.hpp \
+				include/Client.hpp \
+				include/Channel.hpp \
+				include/Terminal.hpp
 
 SRC 		= src/main.cpp \
 				src/Parsing.cpp \
-				src/Server.cpp
-	  
+				src/server/Server.cpp \
+				src/server/ServerUtils.cpp \
+				src/state/Client.cpp \
+				src/state/Channel.cpp \
+				src/commands/Registration.cpp \
+				src/commands/MembershipCommands.cpp \
+				src/commands/ChannelSettings.cpp \
+				src/commands/Messaging.cpp \
+				src/commands/CommandParser.cpp
+
 OBJ			= $(SRC:.cpp=.o)
 
 
@@ -43,6 +54,7 @@ fclean: clean
 
 re: fclean all
 
+test: $(NAME)
+	python3 tests/test_irc.py
 
-
-.PHONY: all clean fclean re
+.PHONY: all clean fclean re test

@@ -21,7 +21,6 @@
  */
 class Parsing
 {
-    class HelpCommandException : public std::exception { public: const char *what(void) const throw(); };
     class InvalidArgsException : public std::exception { public: const char *what(void) const throw(); };
     class InvalidPortException : public std::exception { public: const char *what(void) const throw(); };
     class InvalidPassException : public std::exception { public: const char *what(void) const throw(); };
@@ -29,15 +28,15 @@ class Parsing
     private:
         Parsing();
         ~Parsing();
-        static void     printStartupMsg(t_cred *credentials);
-        static void     countArgs(int argc, char **argv) throw(HelpCommandException, InvalidArgsException);
+        static void     countArgs(int argc) throw(InvalidArgsException);
         static void     checkPort(char **argv) throw(InvalidPortException);
         static void     checkPass(char **argv) throw(InvalidPassException);
         static t_cred   *buildCred(char **argv) throw(std::bad_alloc);
 
     public:
+        static bool     isHelpRequest(int argc, char **argv);
+        static void     printUsage();
         static t_cred   *parse(int argc, char **argv);
-        static void     debugStructure(t_cred *credentials);
 };
 
 #endif

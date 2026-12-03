@@ -10,27 +10,37 @@
 /*                                                                            */
 /* ************************************************************************** */
 
-#include "../include/Parsing.hpp"
-#include "../include/Server.hpp"
+#include "Parsing.hpp"
+#include "Server.hpp"
+#include "Terminal.hpp"
+
+#include <iostream>
 
 int main(int argc, char **argv)
 {
+    if (Parsing::isHelpRequest(argc, argv))
+    {
+        Parsing::printUsage();
+        return 0;
+    }
+
     t_cred *credentials = Parsing::parse(argc, argv);
     if (!credentials)
         return 1;
 
     try
     {
-        Server server(credentials->port);
+        Server server(credentials->port, credentials->pass_str);
         server.start();
     }
     catch (const std::exception &e)
     {
-        std::cerr << e.what() << std::endl;
+        std::cerr << Terminal::colorize("ERROR", Terminal::RED, STDERR_FILENO)
+                  << ": " << e.what() << std::endl;
         delete credentials;
         return 1;
     }
 
-    delete credentials;	
+    delete credentials;
     return 0;
 }
