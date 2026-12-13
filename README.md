@@ -1,4 +1,4 @@
-_This project has been created as part of the 42 curriculum by pde-alme, rogde-so and skuhlcke._
+_This project has been created as part of the 42 curriculum by miovu and skuhlcke._
 
 # ft_irc
 
