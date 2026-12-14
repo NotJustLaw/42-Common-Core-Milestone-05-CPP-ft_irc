@@ -29,8 +29,8 @@ class Parsing
         Parsing();
         ~Parsing();
         static void     countArgs(int argc) throw(InvalidArgsException);
-        static void     checkPort(char **argv) throw(InvalidPortException);
-        static void     checkPass(char **argv) throw(InvalidPassException);
+        static void     checkPort(char **argv);
+        static void     checkPass(char **argv);
         static t_cred   *buildCred(char **argv) throw(std::bad_alloc);
 
     public:

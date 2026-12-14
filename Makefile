@@ -46,6 +46,8 @@ all: $(NAME)
 $(NAME): $(HDR) $(OBJ)
 	$(CXX) $(CXXFLAGS) $(OBJ) -o $(NAME)
 
+$(OBJ): $(HDR)
+
 clean:
 	rm -f $(OBJ)
 
@@ -57,4 +59,7 @@ re: fclean all
 test: $(NAME)
 	python3 tests/test_irc.py
 
-.PHONY: all clean fclean re test
+stress: $(NAME)
+	python3 tests/stress_irc.py
+
+.PHONY: all clean fclean re test stress

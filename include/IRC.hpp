@@ -15,7 +15,7 @@
 
 # include <string>
 
-# define PWD_MAX_CHARS 512
+# define PWD_MAX_CHARS 505
 
 typedef struct  s_cred
 {

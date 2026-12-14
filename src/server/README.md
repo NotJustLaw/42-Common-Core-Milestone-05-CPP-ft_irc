@@ -15,8 +15,7 @@ replies without creating a thread or process for each client.
   to channel members.
 - `include/Server.hpp` declares server state and the methods implemented across
   the server and command source files.
-- `include/Terminal.hpp` formats startup and shutdown labels without adding
-  color codes when output is redirected or `NO_COLOR` is set.
+- `include/Terminal.hpp` keeps startup and shutdown labels in plain text.
 
 ## Execution flow
 
@@ -28,6 +27,7 @@ writes queued output when a client socket is writable.
 
 Client input is buffered until CRLF. Output is buffered per client; the poll
 event list includes `POLLOUT` only while that output buffer has data. On
+queue overflow (64 KiB per client), the slow client is disconnected. On
 disconnect, the server notifies other channel members and removes the client's
 channel memberships and invitations.
 

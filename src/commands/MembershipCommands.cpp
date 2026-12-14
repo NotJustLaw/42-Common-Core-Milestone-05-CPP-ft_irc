@@ -1,5 +1,7 @@
 #include "Server.hpp"
 
+#include <memory>
+
 void Server::handleJoin(Client &client, const std::vector<std::string> &args)
 {
 	if (args.empty())
@@ -23,7 +25,9 @@ void Server::handleJoin(Client &client, const std::vector<std::string> &args)
 	for (std::size_t i = 0; i < channels.size(); ++i)
 	{
 		std::string name = channels[i];
-		if (name.empty() || (name[0] != '#' && name[0] != '&'))
+		if (name.empty() || name.size() > 200
+			|| (name[0] != '#' && name[0] != '&')
+			|| name.find_first_of(" \a,:") != std::string::npos)
 		{
 			sendTo(client, ":ircserv 403 " + client.getNickname()
 				+ " " + name + " :No such channel\r\n");
@@ -33,9 +37,11 @@ void Server::handleJoin(Client &client, const std::vector<std::string> &args)
 		Channel *channel = findChannel(name);
 		if (channel == NULL)
 		{
-			channel = new Channel(name);
-			_channels.insert(std::make_pair(name, channel));
+			std::auto_ptr<Channel> created(new Channel(name));
+			_channels.insert(std::make_pair(name, created.get()));
+			channel = created.release();
 		}
+		name = channel->getName();
 		if (channel->hasMember(client.getFd()))
 			continue;
 		if (channel->isInviteOnly() && !channel->isInvited(client.getFd()))
@@ -79,8 +85,9 @@ void Server::handleJoin(Client &client, const std::vector<std::string> &args)
 			sendTo(client, ":ircserv 332 " + client.getNickname()
 				+ " " + name + " :" + channel->getTopic() + "\r\n");
 
-		std::string names = ":ircserv 353 " + client.getNickname()
+		std::string namesPrefix = ":ircserv 353 " + client.getNickname()
 			+ " = " + name + " :";
+		std::string names = namesPrefix;
 		const std::vector<int> &members = channel->getMembers();
 		for (std::vector<int>::const_iterator it = members.begin();
 			 it != members.end(); ++it)
@@ -88,11 +95,18 @@ void Server::handleJoin(Client &client, const std::vector<std::string> &args)
 			std::map<int, Client *>::iterator member = _clients.find(*it);
 			if (member == _clients.end())
 				continue;
-			if (it != members.begin())
-				names += " ";
+			std::string entry;
 			if (channel->isOperator(*it))
-				names += "@";
-			names += member->second->getNickname();
+				entry += "@";
+			entry += member->second->getNickname();
+			if (names.size() + entry.size() + 3 > 512)
+			{
+				sendTo(client, names + "\r\n");
+				names = namesPrefix;
+			}
+			if (names.size() > namesPrefix.size())
+				names += " ";
+			names += entry;
 		}
 		names += "\r\n";
 		sendTo(client, names);
@@ -126,19 +140,18 @@ void Server::handlePart(Client &client, const std::vector<std::string> &args)
 			continue;
 		}
 
-		std::string message = ":" + clientPrefix(client) + " PART "
-			+ channels[i];
+		std::string name = channel->getName();
+		std::string message = ":" + clientPrefix(client) + " PART " + name;
 		if (!reason.empty())
 			message += " :" + reason;
 		message += "\r\n";
 		sendToChannel(*channel, message, -1);
-		sendTo(client, message);
 		channel->removeMember(client.getFd());
-		client.leaveChannel(channels[i]);
+		client.leaveChannel(name);
 		if (channel->getMembers().empty())
 		{
 			delete channel;
-			_channels.erase(channels[i]);
+			_channels.erase(name);
 		}
 	}
 }
@@ -188,11 +201,11 @@ void Server::handleKick(Client &client, const std::vector<std::string> &args)
 		+ args[0] + " " + target->getNickname() + " :" + reason + "\r\n";
 	sendToChannel(*channel, message, -1);
 	channel->removeMember(target->getFd());
-	target->leaveChannel(args[0]);
+	target->leaveChannel(channel->getName());
 	if (channel->getMembers().empty())
 	{
+		_channels.erase(channel->getName());
 		delete channel;
-		_channels.erase(args[0]);
 	}
 }
 

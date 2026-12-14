@@ -18,6 +18,7 @@ private:
 	std::vector<std::string> _channels;
 	bool _passwordAccepted;
 	bool _registered;
+	bool _disconnectRequested;
 
 public:
 	explicit Client(int fd);
@@ -34,6 +35,8 @@ public:
 	const std::vector<std::string> &getChannels() const;
 	bool hasAcceptedPassword() const;
 	bool isRegistered() const;
+	bool shouldDisconnect() const;
+	void requestDisconnect();
 
 	void setNickname(const std::string &nickname);
 	void setUsername(const std::string &username);

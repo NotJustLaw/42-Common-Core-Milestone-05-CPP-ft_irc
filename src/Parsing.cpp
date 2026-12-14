@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <iostream>
+#include <memory>
 
 const char *Parsing::InvalidArgsException::what(void) const throw()
 {
@@ -16,7 +17,7 @@ const char *Parsing::InvalidPortException::what(void) const throw()
 
 const char *Parsing::InvalidPassException::what(void) const throw()
 {
-	return "Password must contain 1 to 512 non-whitespace characters.";
+	return "Password must contain 1 to 505 non-whitespace characters.";
 }
 
 Parsing::Parsing() {}
@@ -43,7 +44,7 @@ void Parsing::countArgs(int argc) throw(InvalidArgsException)
 		throw InvalidArgsException();
 }
 
-void Parsing::checkPort(char **argv) throw(InvalidPortException)
+void Parsing::checkPort(char **argv)
 {
 	std::string port(argv[1]);
 	if (port.empty() || port.length() > 18)
@@ -60,7 +61,7 @@ void Parsing::checkPort(char **argv) throw(InvalidPortException)
 		throw InvalidPortException();
 }
 
-void Parsing::checkPass(char **argv) throw(InvalidPassException)
+void Parsing::checkPass(char **argv)
 {
 	std::string password(argv[2]);
 	if (password.empty() || password.length() > PWD_MAX_CHARS)
@@ -76,11 +77,11 @@ void Parsing::checkPass(char **argv) throw(InvalidPassException)
 
 t_cred *Parsing::buildCred(char **argv) throw(std::bad_alloc)
 {
-	t_cred *credentials = new t_cred();
+	std::auto_ptr<t_cred> credentials(new t_cred());
 	credentials->port = static_cast<unsigned short>(
 		std::strtol(argv[1], NULL, 10));
 	credentials->pass_str = argv[2];
-	return credentials;
+	return credentials.release();
 }
 
 t_cred *Parsing::parse(int argc, char **argv)
@@ -91,6 +92,11 @@ t_cred *Parsing::parse(int argc, char **argv)
 		checkPort(argv);
 		checkPass(argv);
 		return buildCred(argv);
+	}
+	catch (const std::bad_alloc &)
+	{
+		std::cerr << "ERROR: Not enough memory\n";
+		return NULL;
 	}
 	catch (const std::exception &error)
 	{

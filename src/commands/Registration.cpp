@@ -33,7 +33,7 @@ bool Server::nicknameExists(const std::string &nickname) const
 	for (std::map<int, Client *>::const_iterator it = _clients.begin();
 		 it != _clients.end(); ++it)
 	{
-		if (it->second->getNickname() == nickname)
+		if (sameIrcName(it->second->getNickname(), nickname))
 			return true;
 	}
 	return false;
@@ -79,7 +79,7 @@ void Server::handleNick(Client &client, const std::vector<std::string> &args)
 			+ " " + nickname + " :Erroneous nickname\r\n");
 		return;
 	}
-	if (nicknameExists(nickname) && nickname != client.getNickname())
+	if (nicknameExists(nickname) && !sameIrcName(nickname, client.getNickname()))
 	{
 		sendTo(client, ":ircserv 433 " + nicknameOrAsterisk(client)
 			+ " " + nickname + " :Nickname is already in use\r\n");
@@ -140,7 +140,7 @@ void Server::handleUser(Client &client, const std::vector<std::string> &args)
 		return;
 	}
 
-	client.setUsername(args[0]);
+	client.setUsername(args[0].substr(0, 32)); // Bound prefixes added to outgoing messages.
 	client.setHostname(args[1]);
 	client.setRealname(args[3]);
 	tryRegister(client);

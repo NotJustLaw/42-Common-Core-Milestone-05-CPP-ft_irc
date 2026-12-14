@@ -25,11 +25,38 @@ The current tests exercise:
 - private message delivery, nickname broadcasts, and `PART`;
 - operator permissions, invitations, topics, key and user-limit modes;
 - `KICK`, graceful `QUIT`, unexpected disconnects, and server responsiveness.
+- case-insensitive identities, channel cleanup, malformed input, outgoing line
+  limits, complete split name lists, duplicate notifications, and slow readers.
+
+## Stress tests
+
+For the extended protocol checks and reproducible load test on Linux, run:
+
+```sh
+make stress
+```
+
+This adds registration permutations, framing boundaries, permissions, long
+prefixes and mode commands, configuration limits, 128 active users, 528,384
+message deliveries, a spike to 640 connections, and 1,000 malformed connections
+and TCP resets. It verifies message counts, order, duplicates, line lengths and
+descriptor cleanup. Every run prints its seed, duration and server memory use.
+
+For a larger run or a different executable:
+
+```sh
+python3 tests/stress_irc.py --clients 512 --messages 8 --churn 3000
+python3 tests/stress_irc.py --binary /tmp/ircserv-asan
+```
+
+`--skip-load` runs only protocol checks; `--skip-protocol` runs only load.
+The load monitor uses Linux `/proc`. These tests use separate local server
+processes and temporary ports; they do not stop an existing server.
 
 ## Limitations and maintenance
 
 These are focused socket integration checks, not a complete IRC conformance
-suite. They do not measure throughput or slow-client behavior, and they do not
+suite. They do not measure throughput, and they do not
 verify interoperability with Irssi, WeeChat, HexChat, or other full clients.
 
 Add a test when a change introduces or fixes externally visible behavior. Use

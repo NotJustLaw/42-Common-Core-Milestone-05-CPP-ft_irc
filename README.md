@@ -22,6 +22,9 @@ connection.
   operator assignment (`o`) and user limit (`l`).
 - Graceful and unexpected client disconnect handling.
 - Queued, non-blocking output for clients.
+- Output queues are limited to 64 KiB per client; slow readers exceeding that
+  limit are disconnected. Outgoing lines fit within 512 bytes, including CRLF.
+- Usernames are stored with at most 32 bytes to bound generated message prefixes.
 
 This server implements the commands listed above. It does not currently
 implement every command or capability used by modern IRC clients, such as
@@ -64,9 +67,8 @@ terminal connection, use:
 nc -C 127.0.0.1 6667
 ```
 
-Press `Ctrl+C` to stop the server. Startup and shutdown status is printed to
-the terminal; ANSI colors are used only for a terminal that supports them.
-Set `NO_COLOR=1` to disable colors.
+Press `Ctrl+C` to stop the server. Startup and shutdown status is printed as
+plain text, without terminal detection or ANSI color codes.
 
 ## Configuration
 
@@ -74,11 +76,10 @@ The only required configuration is passed as command-line arguments:
 
 | Argument | Meaning |
 | --- | --- |
-| `port` | TCP port to listen on, from 0 to 65535 |
-| `password` | Non-empty password with no whitespace, up to 512 characters |
+| `port` | TCP port from 0 to 65535; 0 selects an available port, printed at startup |
+| `password` | Non-empty password with no whitespace, up to 505 bytes to fit a `PASS` line |
 
 There are no configuration files or environment variables for server behavior.
-`NO_COLOR` only affects terminal formatting.
 
 ## Tests
 
@@ -91,6 +92,12 @@ make test
 The test runner starts the server on a temporary local port, exercises
 registration, messaging, channel commands and disconnect handling, then stops
 the server. See [tests/README.md](tests/README.md) for coverage and limitations.
+
+Run the extended protocol checks and concurrent load test on Linux with:
+
+```sh
+make stress
+```
 
 ## Project structure
 
@@ -105,7 +112,7 @@ the server. See [tests/README.md](tests/README.md) for coverage and limitations.
 │   ├── IRC.hpp           Startup credentials
 │   ├── Parsing.hpp       Command-line parser interface
 │   ├── Server.hpp        Server and command-handler interface
-│   └── Terminal.hpp      TTY-aware status formatting
+│   └── Terminal.hpp      Plain-text status formatting
 ├── src/
 │   ├── commands/
 │   │   ├── ChannelSettings.cpp
@@ -126,6 +133,7 @@ the server. See [tests/README.md](tests/README.md) for coverage and limitations.
 │   └── Parsing.cpp       Command-line validation
 ├── tests/
 │   ├── test_irc.py       Python socket integration tests
+│   ├── stress_irc.py     Extended protocol and concurrent load tests
 │   └── README.md
 ├── Makefile              Build, clean and test targets
 └── README.md             Project and architecture guide
@@ -183,8 +191,6 @@ sockets; the server controls their lifetime.
   send `NICK` and `USER`. All three are needed before normal commands work.
 - **A channel refuses a join:** check whether it requires an invitation, a key,
   or has reached its user limit.
-- **Colors appear in redirected output:** set `NO_COLOR=1`; colors are otherwise
-  automatically omitted when output is not a terminal.
 - **A modern IRC client cannot connect:** it may expect commands not currently
   implemented by this server. Use the supported command list above or test with
   a simpler client such as `nc`.

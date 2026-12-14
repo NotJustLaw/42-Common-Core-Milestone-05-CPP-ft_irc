@@ -61,6 +61,7 @@ private:
 	bool handleQuit(Client &client, const std::vector<std::string> &args);
 	void tryRegister(Client &client);
 	bool nicknameExists(const std::string &nickname) const;
+	bool sameIrcName(const std::string &left, const std::string &right) const;
 	bool validNickname(const std::string &nickname) const;
 	void sendTo(Client &client, const std::string &message);
 	std::string nicknameOrAsterisk(const Client &client) const;

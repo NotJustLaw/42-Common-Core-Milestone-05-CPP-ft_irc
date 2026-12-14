@@ -7,6 +7,8 @@
 #include <cstring>
 #include <poll.h>
 #include <csignal>
+#include <new>
+#include <set>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
@@ -99,6 +101,12 @@ void Server::start()
 			 sizeof(address)) == -1)
 		throw std::runtime_error(systemErrorMessage("bind failed"));
 
+	socklen_t addressLength = sizeof(address);
+	if (getsockname(_serverFd, reinterpret_cast<struct sockaddr *>(&address),
+					&addressLength) == -1)
+		throw std::runtime_error(systemErrorMessage("socket address lookup failed"));
+	_port = ntohs(address.sin_port);
+
 	if (listen(_serverFd, SOMAXCONN) == -1)
 		throw std::runtime_error(systemErrorMessage("listen failed"));
 
@@ -124,29 +132,45 @@ void Server::acceptClient(std::vector<struct pollfd> &pollFds)
 		return;
 	}
 
-	Client *clientState = new Client(clientFd);
-	_clients.insert(std::make_pair(clientFd, clientState));
+	Client *clientState = NULL;
+	try
+	{
+		clientState = new Client(clientFd);
+		_clients.insert(std::make_pair(clientFd, clientState));
 
-	struct pollfd client;
-	client.fd = clientFd;
-	client.events = POLLIN;
-	client.revents = 0;
-	pollFds.push_back(client);
+		struct pollfd client;
+		client.fd = clientFd;
+		client.events = POLLIN;
+		client.revents = 0;
+		pollFds.push_back(client);
+	}
+	catch (const std::bad_alloc &)
+	{
+		_clients.erase(clientFd);
+		delete clientState;
+		close(clientFd);
+	}
 }
 
 void Server::updateClientPollEvents(std::vector<struct pollfd> &pollFds)
 {
-	for (std::size_t i = 1; i < pollFds.size(); ++i)
+	std::size_t i = 1;
+	while (i < pollFds.size())
 	{
 		std::map<int, Client *>::iterator clientIt =
 			_clients.find(pollFds[i].fd);
-		if (clientIt == _clients.end())
+		if (clientIt == _clients.end() || clientIt->second->shouldDisconnect())
+		{
+			removeClient(i, pollFds, pollFds[i].fd);
+			i = 1; // Cleanup may request another client's disconnection.
 			continue;
+		}
 
 		if (clientIt->second->getOutputBuffer().empty())
 			pollFds[i].events &= ~POLLOUT;
 		else
 			pollFds[i].events |= POLLOUT;
+		++i;
 	}
 }
 
@@ -198,8 +222,11 @@ bool Server::processReceivedLines(Client &client,
 
 		if (!line.empty())
 		{
-			if (processLine(client, line))
-				removeClient = true;
+			if (line.find_first_of("\r\n") != std::string::npos
+				|| line.find('\0') != std::string::npos)
+				return true;
+			if (processLine(client, line) || client.shouldDisconnect())
+				return true;
 			if (!client.getOutputBuffer().empty())
 				pollFds[pollIndex].events |= POLLOUT;
 		}
@@ -251,36 +278,54 @@ void Server::removeClient(std::size_t index,
 	if (clientIt != _clients.end())
 	{
 		Client *client = clientIt->second;
-		if (!client->getNickname().empty())
+		try
 		{
-			std::string reason = client->getQuitReason();
-			if (reason.empty())
-				reason = "Client Quit";
-			std::string message = ":" + clientPrefix(*client)
-				+ " QUIT :" + reason + "\r\n";
-
-			const std::vector<std::string> channels = client->getChannels();
-			for (std::vector<std::string>::const_iterator channelName =
-					 channels.begin();
-				 channelName != channels.end(); ++channelName)
+			if (!client->getNickname().empty())
 			{
-				Channel *channel = findChannel(*channelName);
-				if (channel == NULL)
-					continue;
-				sendToChannel(*channel, message, clientFd);
-				channel->removeMember(clientFd);
-				channel->removeInvitation(clientFd);
-				if (channel->getMembers().empty())
+				std::string reason = client->getQuitReason();
+				if (reason.empty())
+					reason = "Client Quit";
+				std::string message = ":" + clientPrefix(*client)
+					+ " QUIT :" + reason + "\r\n";
+				std::set<int> recipients;
+				recipients.insert(clientFd);
+				const std::vector<std::string> &channels = client->getChannels();
+				for (std::vector<std::string>::const_iterator name = channels.begin();
+					 name != channels.end(); ++name)
 				{
-					delete channel;
-					_channels.erase(*channelName);
+					Channel *channel = findChannel(*name);
+					if (channel == NULL)
+						continue;
+					const std::vector<int> &members = channel->getMembers();
+					for (std::vector<int>::const_iterator member = members.begin();
+						 member != members.end(); ++member)
+					{
+						std::map<int, Client *>::iterator target = _clients.find(*member);
+						if (target != _clients.end() && recipients.insert(*member).second)
+							sendTo(*target->second, message);
+					}
 				}
 			}
 		}
+		catch (const std::bad_alloc &)
+		{
+			// Always release state, even if a QUIT notification cannot be built.
+		}
 
 		for (std::map<std::string, Channel *>::iterator channelIt =
-			 _channels.begin(); channelIt != _channels.end(); ++channelIt)
-			channelIt->second->removeInvitation(clientFd);
+			 _channels.begin(); channelIt != _channels.end();)
+		{
+			Channel *channel = channelIt->second;
+			channel->removeMember(clientFd);
+			channel->removeInvitation(clientFd);
+			if (channel->getMembers().empty())
+			{
+				delete channel;
+				_channels.erase(channelIt++);
+			}
+			else
+				++channelIt;
+		}
 
 		close(clientFd);
 		delete clientIt->second;
@@ -320,11 +365,20 @@ void Server::run()
 			short events = pollFds[i].revents;
 			bool removeClient = (events & (POLLERR | POLLNVAL)) != 0;
 
-			if (!removeClient && (events & POLLOUT) != 0)
-				removeClient = handleClientOutput(i, pollFds, clientFd);
-			if (!removeClient && (events & (POLLIN | POLLHUP)))
-				removeClient =
-					handleClientReceive(i, pollFds, clientFd, events);
+			try
+			{
+				std::map<int, Client *>::iterator client = _clients.find(clientFd);
+				if (client == _clients.end() || client->second->shouldDisconnect())
+					removeClient = true;
+				if (!removeClient && (events & POLLOUT) != 0)
+					removeClient = handleClientOutput(i, pollFds, clientFd);
+				if (!removeClient && (events & (POLLIN | POLLHUP)))
+					removeClient = handleClientReceive(i, pollFds, clientFd, events);
+			}
+			catch (const std::bad_alloc &)
+			{
+				removeClient = true;
+			}
 
 			if (removeClient)
 				this->removeClient(i, pollFds, clientFd);

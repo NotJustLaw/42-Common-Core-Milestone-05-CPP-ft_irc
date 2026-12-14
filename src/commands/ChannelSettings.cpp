@@ -1,6 +1,7 @@
 #include "Server.hpp"
 
 #include <limits>
+#include <sstream>
 
 static bool parsePositiveLimit(const std::string &text, std::size_t &limit)
 {
@@ -80,16 +81,26 @@ void Server::handleMode(Client &client, const std::vector<std::string> &args)
 	if (args.size() == 1)
 	{
 		std::string modes = "+";
+		std::string parameters;
 		if (channel->isInviteOnly())
 			modes += "i";
 		if (channel->isTopicRestricted())
 			modes += "t";
 		if (!channel->getKey().empty())
+		{
 			modes += "k";
+			parameters += " " + (channel->hasMember(client.getFd())
+				? channel->getKey() : std::string("*"));
+		}
 		if (channel->getUserLimit() > 0)
+		{
 			modes += "l";
+			std::ostringstream limit;
+			limit << channel->getUserLimit();
+			parameters += " " + limit.str();
+		}
 		sendTo(client, ":ircserv 324 " + client.getNickname()
-			+ " " + args[0] + " " + modes + "\r\n");
+			+ " " + args[0] + " " + modes + parameters + "\r\n");
 		return;
 	}
 	if (!channel->isOperator(client.getFd()))
@@ -166,6 +177,18 @@ void Server::handleMode(Client &client, const std::vector<std::string> &args)
 		return;
 	}
 
+	std::string message = ":" + clientPrefix(client) + " MODE "
+		+ args[0] + " " + modeString;
+	for (std::size_t i = 2; i < args.size(); ++i)
+		message += " " + args[i];
+	message += "\r\n";
+	if (message.size() > 512)
+	{
+		sendTo(client, ":ircserv 461 " + client.getNickname()
+			+ " MODE :Mode change too long\r\n");
+		return;
+	}
+
 	std::size_t parameterIndex = 2;
 	sign = '+';
 	for (std::string::size_type i = 0; i < modeString.length(); ++i)
@@ -211,10 +234,5 @@ void Server::handleMode(Client &client, const std::vector<std::string> &args)
 		}
 	}
 
-	std::string message = ":" + clientPrefix(client) + " MODE "
-		+ args[0] + " " + modeString;
-	for (std::size_t i = 2; i < args.size(); ++i)
-		message += " " + args[i];
-	message += "\r\n";
 	sendToChannel(*channel, message, -1);
 }

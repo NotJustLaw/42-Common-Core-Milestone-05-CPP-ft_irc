@@ -1,5 +1,28 @@
 #include "Server.hpp"
 
+#include <new>
+
+static char foldIrcCharacter(char character)
+{
+	if (character >= 'A' && character <= 'Z')
+		return character + ('a' - 'A');
+	if (character == '[') return '{';
+	if (character == ']') return '}';
+	if (character == '\\') return '|';
+	if (character == '^') return '~';
+	return character;
+}
+
+bool Server::sameIrcName(const std::string &left, const std::string &right) const
+{
+	if (left.size() != right.size())
+		return false;
+	for (std::size_t i = 0; i < left.size(); ++i)
+		if (foldIrcCharacter(left[i]) != foldIrcCharacter(right[i]))
+			return false;
+	return true;
+}
+
 std::string Server::nicknameOrAsterisk(const Client &client) const
 {
 	if (client.getNickname().empty())
@@ -9,7 +32,25 @@ std::string Server::nicknameOrAsterisk(const Client &client) const
 
 void Server::sendTo(Client &client, const std::string &message)
 {
-	client.appendOutput(message);
+	if (client.shouldDisconnect())
+		return;
+	try
+	{
+		if (message.size() <= 512)
+			client.appendOutput(message);
+		else
+		{
+			std::string::size_type trailing = message.find(" :");
+			if (trailing == std::string::npos || trailing + 2 > 510)
+				client.requestDisconnect();
+			else
+				client.appendOutput(message.substr(0, 510) + "\r\n");
+		}
+	}
+	catch (const std::bad_alloc &)
+	{
+		client.requestDisconnect();
+	}
 }
 
 std::string Server::clientPrefix(const Client &client) const
@@ -29,7 +70,7 @@ Client *Server::findClientByNickname(const std::string &nickname)
 	for (std::map<int, Client *>::iterator it = _clients.begin();
 		 it != _clients.end(); ++it)
 	{
-		if (it->second->getNickname() == nickname)
+		if (sameIrcName(it->second->getNickname(), nickname))
 			return it->second;
 	}
 	return NULL;
@@ -40,7 +81,7 @@ Channel *Server::findChannel(const std::string &name)
 	for (std::map<std::string, Channel *>::iterator it = _channels.begin();
 		 it != _channels.end(); ++it)
 	{
-		if (it->second->getName() == name)
+		if (sameIrcName(it->second->getName(), name))
 			return it->second;
 	}
 	return NULL;

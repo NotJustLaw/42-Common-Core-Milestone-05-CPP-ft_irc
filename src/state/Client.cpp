@@ -1,7 +1,10 @@
 #include "Client.hpp"
 
+#include <new>
+
 Client::Client(int fd)
-	: _fd(fd), _passwordAccepted(false), _registered(false) {}
+	: _fd(fd), _passwordAccepted(false), _registered(false),
+	  _disconnectRequested(false) {}
 
 Client::~Client() {}
 
@@ -60,6 +63,16 @@ bool Client::isRegistered() const
 	return _registered;
 }
 
+bool Client::shouldDisconnect() const
+{
+	return _disconnectRequested;
+}
+
+void Client::requestDisconnect()
+{
+	_disconnectRequested = true;
+}
+
 void Client::setNickname(const std::string &nickname)
 {
 	_nickname = nickname;
@@ -102,7 +115,22 @@ void Client::appendInput(const char *data, std::size_t length)
 
 void Client::appendOutput(const std::string &data)
 {
-	_outputBuffer.append(data);
+	const std::size_t maxOutput = 64 * 1024;
+	if (_disconnectRequested)
+		return;
+	if (data.size() > maxOutput - _outputBuffer.size())
+	{
+		requestDisconnect();
+		return;
+	}
+	try
+	{
+		_outputBuffer.append(data);
+	}
+	catch (const std::bad_alloc &)
+	{
+		requestDisconnect();
+	}
 }
 
 void Client::eraseInput(std::size_t length)

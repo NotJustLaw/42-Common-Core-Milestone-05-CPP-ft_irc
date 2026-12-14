@@ -132,6 +132,10 @@ class IRCServerTests(unittest.TestCase):
         client.send("JOIN {}\r\n".format(channel))
         client.expect(" 366 ")
 
+    def sync(self, client):
+        client.send("PING :sync\r\n")
+        client.expect("PONG ircserv :sync")
+
     def test_cli_help_and_invalid_argument_feedback(self):
         help_process = subprocess.Popen(
             [str(SERVER), "--help"],
@@ -288,6 +292,132 @@ class IRCServerTests(unittest.TestCase):
 
         observer.send("PING :still-alive\r\n")
         observer.expect("PONG ircserv :still-alive")
+
+    def test_case_insensitive_names_and_channel_cleanup(self):
+        owner = self.new_client()
+        member = self.new_client()
+        owner.send("NICK [Owner]\r\n")
+        owner.expect(" NICK :[Owner]")
+        member.send("NICK {OWNER}\r\n")
+        member.expect(" 433 ")
+        owner.send("NICK [OWNER]\r\n")
+        owner.expect(" NICK :[OWNER]")
+        member.send("PRIVMSG {owner} :case match\r\n")
+        owner.expect("PRIVMSG [OWNER] :case match")
+
+        channel = self.new_channel()
+        self.join(owner, channel)
+        self.join(member, channel.upper())
+        names = member.expect(" 353 ")
+        self.assertIn("@[OWNER]", names)
+        member.send("PART {}\r\n".format(channel.upper()))
+        owner.expect(" PART " + channel)
+        owner.send("PART {}\r\n".format(channel.upper()))
+        owner.expect(" PART " + channel)
+
+        self.join(member, channel.upper())
+        self.assertIn("@" + member.nickname, member.expect(" 353 "))
+        self.join(owner, channel)
+        member.send("KICK {} {{owner}} :cleanup\r\n".format(channel))
+        owner.expect(" KICK ")
+        member.send("PART {}\r\n".format(channel))
+        member.expect(" PART ")
+        self.join(owner, channel)
+        self.assertIn("@[OWNER]", owner.expect(" 353 "))
+
+    def test_invalid_channels_and_message_octets(self):
+        client = self.new_client()
+        for channel in ("#bad name", "#bad\a", "#bad:name", "#" + "x" * 200):
+            client.send("JOIN :{}\r\n".format(channel))
+            client.expect(" 403 ")
+
+        for octet in ("\x00", "\r", "\n"):
+            sender = self.new_client()
+            self.sync(sender)
+            sender.send("PRIVMSG {} :bad{}text\r\n".format(client.nickname, octet))
+            sender.socket.settimeout(2)
+            self.assertEqual(sender.socket.recv(4096), b"")
+        self.sync(client)
+        self.assertFalse(any(" PRIVMSG " in line for line in client.lines))
+
+    def test_outgoing_line_limits_and_complete_names(self):
+        channel = self.new_channel()
+        members = []
+        for _ in range(55):
+            member = self.new_client()
+            IRCServerTests._next_identity += 1
+            nickname = "n{:08d}".format(IRCServerTests._next_identity)
+            member.send("NICK {}\r\n".format(nickname))
+            member.expect(" NICK :" + nickname)
+            member.nickname = nickname
+            self.join(member, channel)
+            members.append(member)
+
+        names = [line for line in members[-1].lines if " 353 " in line]
+        self.assertGreater(len(names), 1)
+        listed = set()
+        for line in names:
+            self.assertLessEqual(len(line.encode("ascii")) + 2, 512)
+            listed.update(name.lstrip("@") for name in line.split(" :", 1)[1].split())
+        self.assertEqual(listed, set(member.nickname for member in members))
+
+        prefix = "PRIVMSG {} :".format(members[-1].nickname)
+        members[0].send(prefix + "X" * (510 - len(prefix)) + "\r\n")
+        message = members[-1].expect(" PRIVMSG ")
+        self.assertEqual(len(message.encode("ascii")) + 2, 512)
+
+    def test_part_and_quit_notifications_are_not_duplicated(self):
+        sender, observer = self.new_client(), self.new_client()
+        channel = self.new_channel()
+        self.join(sender, channel)
+        self.join(observer, channel)
+        sender.send("PART {} :once\r\n".format(channel))
+        sender.expect(" PART ")
+        self.sync(sender)
+        self.assertFalse(any(" PART " in line for line in sender.lines))
+        self.join(sender, channel)
+        other = self.new_channel()
+        self.join(sender, other)
+        self.join(observer, other)
+        sender.send("QUIT :once\r\n")
+        observer.expect(" QUIT :once")
+        self.sync(observer)
+        self.assertFalse(any(" QUIT :once" in line for line in observer.lines))
+
+    def test_quit_stops_following_commands(self):
+        sender, observer = self.new_client(), self.new_client()
+        channel = self.new_channel()
+        self.join(sender, channel)
+        self.join(observer, channel)
+        sender.send("QUIT :bye\r\nPRIVMSG {} :after-quit\r\n".format(observer.nickname))
+        observer.expect(" QUIT :bye")
+        self.sync(observer)
+        self.assertFalse(any("after-quit" in line for line in observer.lines))
+
+    def test_slow_reader_does_not_stop_server(self):
+        observer = self.new_client()
+        recipient = self.new_client()
+        sender = self.new_client()
+        recipient.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+        sender.socket.settimeout(3)
+        message = "PRIVMSG {} :{}\r\n".format(recipient.nickname, "X" * 450)
+        try:
+            sender.send(message * 20000)
+        except OSError:
+            pass
+        self.sync(observer)
+        self.assertIsNone(self.process.poll())
+
+        probe = self.new_client(register=False)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            probe.lines.clear()
+            probe.send("NICK {}\r\n".format(recipient.nickname))
+            self.sync(probe)
+            if not any(" 433 " in line for line in probe.lines):
+                break
+        else:
+            self.fail("The slow recipient was not disconnected")
 
 
 if __name__ == "__main__":
