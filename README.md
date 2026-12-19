@@ -22,14 +22,19 @@ connection.
   operator assignment (`o`) and user limit (`l`).
 - Graceful and unexpected client disconnect handling.
 - Queued, non-blocking output for clients.
-- Output queues are limited to 64 KiB per client; slow readers exceeding that
-  limit are disconnected. Outgoing lines fit within 512 bytes, including CRLF.
+- Output queues are limited to 64 KiB per client. `PRIVMSG` waits for space
+  before delivery: a slow reader pauses its message producers until it drains.
+  Other connections remain responsive. Outgoing lines fit within 512 bytes,
+  including CRLF. Unbounded control-reply floods still trigger disconnection.
 - Usernames are stored with at most 32 bytes to bound generated message prefixes.
 
 This server implements the commands listed above. It does not currently
 implement every command or capability used by modern IRC clients, such as
-`CAP`, `WHO` or `LIST`; compatibility with a reference client has not yet been
-verified.
+`CAP`, `WHO`, `LIST` or user modes. Irssi 1.4.5 is the reference client; connect
+without TLS or capability negotiation (`/connect -notls -nocap ...`). Its
+optional automatic `MODE <nickname> +i` request can report `403 No such channel`;
+registration and messaging still work. Automatic `WHO` queries receive an
+unknown-command reply.
 
 ## Technology and prerequisites
 

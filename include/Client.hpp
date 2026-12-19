@@ -19,6 +19,8 @@ private:
 	bool _passwordAccepted;
 	bool _registered;
 	bool _disconnectRequested;
+	int _blockedOn;
+	std::size_t _blockedBytes;
 
 public:
 	explicit Client(int fd);
@@ -37,6 +39,12 @@ public:
 	bool isRegistered() const;
 	bool shouldDisconnect() const;
 	void requestDisconnect();
+	bool canQueueOutput(std::size_t length) const;
+	void blockOn(int fd, std::size_t length);
+	void unblock();
+	int getBlockedOn() const;
+	std::size_t getBlockedBytes() const;
+	bool isInputPaused() const;
 
 	void setNickname(const std::string &nickname);
 	void setUsername(const std::string &username);

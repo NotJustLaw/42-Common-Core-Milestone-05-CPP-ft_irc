@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 
 import pathlib
+import json
+import os
+import signal
 import socket
 import subprocess
+import sys
+import threading
 import time
 import unittest
 
@@ -212,6 +217,10 @@ class IRCServerTests(unittest.TestCase):
         self.join(member, channel)
         operator.expect(" JOIN :{}".format(channel))
 
+        for mode in ("b", "+b"):
+            member.send("MODE {} {}\r\n".format(channel, mode))
+            member.expect(" 368 ")
+
         operator.send("MODE {} +itlz 3\r\n".format(channel))
         operator.expect(" 472 ")
         operator.send("MODE {}\r\n".format(channel))
@@ -394,30 +403,82 @@ class IRCServerTests(unittest.TestCase):
         self.sync(observer)
         self.assertFalse(any("after-quit" in line for line in observer.lines))
 
-    def test_slow_reader_does_not_stop_server(self):
-        observer = self.new_client()
-        recipient = self.new_client()
-        sender = self.new_client()
-        recipient.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
-        sender.socket.settimeout(3)
-        message = "PRIVMSG {} :{}\r\n".format(recipient.nickname, "X" * 450)
-        try:
-            sender.send(message * 20000)
-        except OSError:
-            pass
-        self.sync(observer)
-        self.assertIsNone(self.process.poll())
+    def test_empty_privmsg_is_rejected(self):
+        sender, recipient = self.new_client(), self.new_client()
+        sender.send("PRIVMSG {} :\r\n".format(recipient.nickname))
+        sender.expect(" 412 ")
+        self.sync(recipient)
+        self.assertFalse(any(" PRIVMSG " in line for line in recipient.lines))
 
-        probe = self.new_client(register=False)
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            probe.lines.clear()
-            probe.send("NICK {}\r\n".format(recipient.nickname))
+    def exercise_paused_reader(self, use_channel, duplicate_target=False):
+        observer = self.new_client()
+        sender = self.new_client()
+        channel = self.new_channel() if use_channel else "-"
+        if use_channel:
+            self.join(sender, channel)
+        IRCServerTests._next_identity += 1
+        nickname = "r{}".format(IRCServerTests._next_identity)
+        count = int(os.environ.get("IRC_PAUSED_MESSAGES", "20000"))
+        child = subprocess.Popen(
+            [sys.executable, str(ROOT / "tests/paused_reader.py"),
+             str(self.port), PASSWORD, nickname, channel, str(count),
+             "2" if duplicate_target else "1"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        errors = []
+        target = channel if use_channel else nickname
+        if duplicate_target:
+            target = target + "," + target
+        payload = "".join("PRIVMSG {} :seq-{}-{}\r\n".format(
+            target, i, "x" * 430) for i in range(count))
+
+        def flood():
+            try:
+                sender.socket.settimeout(45)
+                sender.send(payload)
+                self.sync(sender)
+            except Exception as error:
+                errors.append(error)
+
+        worker = threading.Thread(target=flood, daemon=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), "ready")
+            os.kill(child.pid, signal.SIGSTOP)
+            _, status = os.waitpid(child.pid, os.WUNTRACED)
+            self.assertTrue(os.WIFSTOPPED(status))
+            worker.start()
+            time.sleep(0.3)
+            self.assertTrue(worker.is_alive(), "Flood must exceed TCP buffering")
+            for _ in range(3):
+                self.sync(observer)
+            probe = self.new_client()
             self.sync(probe)
-            if not any(" 433 " in line for line in probe.lines):
-                break
-        else:
-            self.fail("The slow recipient was not disconnected")
+            self.assertIsNone(self.process.poll())
+            os.kill(child.pid, signal.SIGCONT)
+            output, error = child.communicate(timeout=50)
+            worker.join(timeout=5)
+            self.assertEqual(child.returncode, 0, error)
+            self.assertEqual(json.loads(output), {
+                "received": count * (2 if duplicate_target else 1), "ordered": True})
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(errors, [])
+            self.sync(observer)
+        finally:
+            if child.poll() is None:
+                os.kill(child.pid, signal.SIGCONT)
+                child.kill()
+            child.communicate()
+            if worker.is_alive():
+                sender.socket.shutdown(socket.SHUT_RDWR)
+                worker.join(timeout=3)
+
+    def test_paused_private_recipient_recovers_every_message(self):
+        self.exercise_paused_reader(False)
+
+    def test_paused_channel_recipient_recovers_every_message(self):
+        self.exercise_paused_reader(True)
+
+    def test_paused_multitarget_delivery_is_atomic(self):
+        self.exercise_paused_reader(False, duplicate_target=True)
 
 
 if __name__ == "__main__":

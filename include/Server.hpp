@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Server.hpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: law <law@student.42.fr>                    +#+  +:+       +#+        */
+/*   By: notjustlaw <notjustlaw@student.42.fr>      +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/06 13:49:38 by notjustlaw        #+#    #+#             */
-/*   Updated: 2026/11/02 11:09:03 by law              ###   ########.fr       */
+/*   Updated: 2026/12/06 13:53:31 by notjustlaw       ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -17,18 +17,19 @@
 # include <map>
 # include <vector>
 # include <poll.h>
+# include <csignal>
 # include "Client.hpp"
 # include "Channel.hpp"
 
 class Server {
 private:
-	int _port;		// Where we want to listen.
-	int _serverFd;	// The socket given by linux.
+	int _port;
+	int _serverFd;
 	bool isRunning;
 	std::string _password;
 	std::map<int, Client *> _clients;
 	std::map<std::string, Channel *> _channels;
-	static bool _signalReceived;
+	static volatile sig_atomic_t _signalReceived;
 
 	void acceptClient(std::vector<struct pollfd> &pollFds);
 	void updateClientPollEvents(std::vector<struct pollfd> &pollFds);
@@ -54,6 +55,8 @@ private:
 	void handleJoin(Client &client, const std::vector<std::string> &args);
 	void handlePart(Client &client, const std::vector<std::string> &args);
 	void handlePrivmsg(Client &client, const std::vector<std::string> &args);
+	bool reservePrivmsg(Client &client, const std::vector<std::string> &targets,
+						const std::string &text);
 	void handleKick(Client &client, const std::vector<std::string> &args);
 	void handleInvite(Client &client, const std::vector<std::string> &args);
 	void handleTopic(Client &client, const std::vector<std::string> &args);

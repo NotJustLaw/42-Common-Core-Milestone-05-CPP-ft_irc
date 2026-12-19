@@ -78,6 +78,13 @@ void Server::handleMode(Client &client, const std::vector<std::string> &args)
 			+ " " + args[0] + " :No such channel\r\n");
 		return;
 	}
+	if (args.size() == 2 && (args[1] == "b" || args[1] == "+b"))
+	{
+		// Irssi queries the ban list while syncing; this server has no bans.
+		sendTo(client, ":ircserv 368 " + client.getNickname() + " "
+			+ channel->getName() + " :End of channel ban list\r\n");
+		return;
+	}
 	if (args.size() == 1)
 	{
 		std::string modes = "+";

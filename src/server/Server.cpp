@@ -20,7 +20,7 @@ static std::string systemErrorMessage(const std::string &operation)
 	return operation + ": " + std::strerror(errorNumber);
 }
 
-bool Server::_signalReceived = false;
+volatile sig_atomic_t Server::_signalReceived = 0;
 
 void Server::handleSignal(int)
 {
@@ -94,7 +94,7 @@ void Server::start()
 	struct sockaddr_in address;
 	std::memset(&address, 0, sizeof(address));
 	address.sin_family = AF_INET;
-	address.sin_addr.s_addr = htonl(INADDR_ANY);
+	address.sin_addr.s_addr = htonl(INADDR_ANY); //This doesnt limit our IRC server to just 127.0.0.1
 	address.sin_port = htons(_port);
 
 	if (bind(_serverFd, reinterpret_cast<struct sockaddr *>(&address),
@@ -166,11 +166,40 @@ void Server::updateClientPollEvents(std::vector<struct pollfd> &pollFds)
 			continue;
 		}
 
-		if (clientIt->second->getOutputBuffer().empty())
-			pollFds[i].events &= ~POLLOUT;
-		else
-			pollFds[i].events |= POLLOUT;
+		Client &client = *clientIt->second;
+		bool remove = false;
+		try
+		{
+			if (client.getBlockedOn() >= 0)
+			{
+				std::map<int, Client *>::iterator target =
+					_clients.find(client.getBlockedOn());
+				if (target == _clients.end()
+					|| target->second->canQueueOutput(client.getBlockedBytes()))
+					client.unblock();
+			}
+			if (!client.isInputPaused())
+				remove = processReceivedLines(client, i, pollFds);
+		}
+		catch (const std::bad_alloc &)
+		{
+			remove = true;
+		}
+		if (remove || client.shouldDisconnect())
+		{
+			removeClient(i, pollFds, pollFds[i].fd);
+			i = 1;
+			continue;
+		}
 		++i;
+	}
+	// Retried commands may have queued output for an earlier client in the vector.
+	for (i = 1; i < pollFds.size(); ++i)
+	{
+		Client &client = *_clients.find(pollFds[i].fd)->second;
+		pollFds[i].events = client.isInputPaused() ? 0 : POLLIN;
+		if (!client.getOutputBuffer().empty())
+			pollFds[i].events |= POLLOUT;
 	}
 }
 
@@ -211,15 +240,13 @@ bool Server::processReceivedLines(Client &client,
 	std::string::size_type end;
 	bool removeClient = false;
 
-	while ((end = pending.find("\r\n")) != std::string::npos)
+	while (!client.isInputPaused()
+		&& (end = pending.find("\r\n")) != std::string::npos)
 	{
 		if (end > 510)
 			return true;
 
 		std::string line = pending.substr(0, end);
-		pending.erase(0, end + 2);
-		client.eraseInput(end + 2);
-
 		if (!line.empty())
 		{
 			if (line.find_first_of("\r\n") != std::string::npos
@@ -227,10 +254,16 @@ bool Server::processReceivedLines(Client &client,
 				return true;
 			if (processLine(client, line) || client.shouldDisconnect())
 				return true;
+			if (client.getBlockedOn() >= 0)
+				return false; // Retry this complete line after its recipient drains.
 			if (!client.getOutputBuffer().empty())
 				pollFds[pollIndex].events |= POLLOUT;
 		}
+		pending.erase(0, end + 2);
+		client.eraseInput(end + 2);
 	}
+	if (client.isInputPaused())
+		return false;
 
 	pending = client.getInputBuffer();
 	if (!removeClient
@@ -347,7 +380,8 @@ void Server::run()
 
 	while (isRunning && !_signalReceived)
 	{
-		int ready = poll(&pollFds[0], pollFds.size(), -1);
+		// A finite wait also handles a stop signal arriving just before poll().
+		int ready = poll(&pollFds[0], pollFds.size(), 1000);
 		if (ready == -1)
 		{
 			if (_signalReceived)
@@ -372,7 +406,9 @@ void Server::run()
 					removeClient = true;
 				if (!removeClient && (events & POLLOUT) != 0)
 					removeClient = handleClientOutput(i, pollFds, clientFd);
-				if (!removeClient && (events & (POLLIN | POLLHUP)))
+				if (!removeClient && client->second->isInputPaused())
+					removeClient = (events & POLLHUP) != 0;
+				else if (!removeClient && (events & (POLLIN | POLLHUP)))
 					removeClient = handleClientReceive(i, pollFds, clientFd, events);
 			}
 			catch (const std::bad_alloc &)

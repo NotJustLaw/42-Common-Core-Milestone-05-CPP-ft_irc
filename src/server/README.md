@@ -26,10 +26,18 @@ accepts new sockets, reads available bytes, processes complete IRC lines, and
 writes queued output when a client socket is writable.
 
 Client input is buffered until CRLF. Output is buffered per client; the poll
-event list includes `POLLOUT` only while that output buffer has data. On
-queue overflow (64 KiB per client), the slow client is disconnected. On
-disconnect, the server notifies other channel members and removes the client's
+event list includes `POLLOUT` only while that output buffer has data. A
+`PRIVMSG` that cannot fit a recipient's bounded output queue stays in the
+sender's input buffer; `POLLIN` is disabled for that sender until there is room.
+Every recipient is checked before any delivery, including repeated targets.
+Unbounded control-reply floods still cause disconnection. On disconnect,
+the server notifies other channel members and removes the client's
 channel memberships and invitations.
+
+Buffered commands resume without waiting for another socket read. Poll
+interests are refreshed after all resumed commands, since a command can queue
+output for an earlier connection. The single `poll()` has a one-second timeout
+so a stop signal received immediately before the wait cannot strand shutdown.
 
 ## Connections and maintenance
 

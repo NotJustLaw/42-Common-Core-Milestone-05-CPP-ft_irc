@@ -27,6 +27,19 @@ The current tests exercise:
 - `KICK`, graceful `QUIT`, unexpected disconnects, and server responsiveness.
 - case-insensitive identities, channel cleanup, malformed input, outgoing line
   limits, complete split name lists, duplicate notifications, and slow readers.
+- empty `PRIVMSG` rejection and the empty ban-list query used by Irssi;
+- actual `SIGSTOP`/`SIGCONT` of a separate client process during private,
+  channel and repeated-target floods: all messages must arrive in order,
+  without loss or unintended duplication, after resuming the client. The
+  sender must experience backpressure while unrelated clients and new
+  connections still work.
+
+The paused-client cases send 20,000 commands each by default (80,000 deliveries
+across the three cases). To increase this workload:
+
+```sh
+IRC_PAUSED_MESSAGES=100000 make test
+```
 
 ## Stress tests
 
@@ -41,6 +54,32 @@ prefixes and mode commands, configuration limits, 128 active users, 528,384
 message deliveries, a spike to 640 connections, and 1,000 malformed connections
 and TCP resets. It verifies message counts, order, duplicates, line lengths and
 descriptor cleanup. Every run prints its seed, duration and server memory use.
+
+Terminal output is in Spanish, with a description before each check and
+`[OK]` or `[ERROR]` afterwards. The protocol suite has 25 checks, including
+the three actual paused-client cases. Load stages cover startup, concurrent
+connections, channel broadcasts, private messages, a connection spike,
+malformed traffic and TCP resets, new connections after the flood, descriptor
+cleanup and graceful shutdown. For example:
+
+```text
+Testeando conexiones: 128 clientes simultáneos...
+  128 clientes registrados; todos responden a PING
+  [OK]
+
+Testeando mensajes privados entre todos los clientes...
+  8,192 entregas privadas verificadas, una sola vez y en orden
+  [OK]
+
+RESUMEN: OK
+```
+
+The final summary reports delivered messages, peak connections, server RSS
+and high-water memory, elapsed time, and descriptors remaining after closing
+all clients. Memory readings are observations, not a memory-leak detector.
+Failures include diagnostics and return a nonzero exit status, so `make stress`
+also fails. Failed protocol checks cannot be hidden by a successful load run.
+The load checks have connection, response and drain timeouts.
 
 For a larger run or a different executable:
 
@@ -57,7 +96,10 @@ processes and temporary ports; they do not stop an existing server.
 
 These are focused socket integration checks, not a complete IRC conformance
 suite. They do not measure throughput, and they do not
-verify interoperability with Irssi, WeeChat, HexChat, or other full clients.
+verify every feature of Irssi, WeeChat, HexChat, or other full clients. They
+use raw TCP clients and do not launch Irssi. Irssi remains the reference
+client; its optional automatic `WHO` requests receive an unknown-command
+reply because `WHO` is intentionally unsupported.
 
 Add a test when a change introduces or fixes externally visible behavior. Use
 unique nicknames and channel names, assert protocol replies rather than log

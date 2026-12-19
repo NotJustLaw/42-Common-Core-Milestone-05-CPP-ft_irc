@@ -13,11 +13,13 @@ settings while leaving socket reads and writes to the server runtime.
 - `Registration.cpp` validates nicknames and implements `PASS`, `NICK`, `USER`,
   `PING` requests and `PONG` replies, welcome replies, and nickname-change
   broadcasts.
-- `Messaging.cpp` implements private and channel `PRIVMSG`.
+- `Messaging.cpp` implements private and channel `PRIVMSG`, rejecting empty
+  text and checking all recipient queues before delivery.
 - `MembershipCommands.cpp` implements `JOIN`, `PART`, `KICK`, `INVITE`, and
   `QUIT`.
 - `ChannelSettings.cpp` implements `TOPIC` and channel `MODE` options `i`, `t`,
-  `k`, `o`, and `l`. It validates mode arguments before applying changes.
+  `k`, `o`, and `l`. It validates mode arguments before applying changes and
+  answers Irssi's ban-list query with an empty list.
 - `include/Server.hpp` declares the handler methods. The handlers are grouped
   into source files by responsibility, but are methods on the same `Server`
   class so they can work with shared server state.

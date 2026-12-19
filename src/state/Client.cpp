@@ -4,7 +4,7 @@
 
 Client::Client(int fd)
 	: _fd(fd), _passwordAccepted(false), _registered(false),
-	  _disconnectRequested(false) {}
+	  _disconnectRequested(false), _blockedOn(-1), _blockedBytes(0) {}
 
 Client::~Client() {}
 
@@ -73,6 +73,22 @@ void Client::requestDisconnect()
 	_disconnectRequested = true;
 }
 
+bool Client::canQueueOutput(std::size_t length) const
+{
+	return length <= 64 * 1024 - _outputBuffer.size();
+}
+
+void Client::blockOn(int fd, std::size_t length)
+{
+	_blockedOn = fd;
+	_blockedBytes = length;
+}
+
+void Client::unblock() { _blockedOn = -1; _blockedBytes = 0; }
+int Client::getBlockedOn() const { return _blockedOn; }
+std::size_t Client::getBlockedBytes() const { return _blockedBytes; }
+bool Client::isInputPaused() const { return _blockedOn >= 0; }
+
 void Client::setNickname(const std::string &nickname)
 {
 	_nickname = nickname;
@@ -115,10 +131,9 @@ void Client::appendInput(const char *data, std::size_t length)
 
 void Client::appendOutput(const std::string &data)
 {
-	const std::size_t maxOutput = 64 * 1024;
 	if (_disconnectRequested)
 		return;
-	if (data.size() > maxOutput - _outputBuffer.size())
+	if (!canQueueOutput(data.size()))
 	{
 		requestDisconnect();
 		return;
